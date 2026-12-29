@@ -178,3 +178,12 @@ def test_connection_refused_is_reported():
     kind, text = events.get(timeout=5)
     assert kind == "telnet-closed" and "Cannot connect" in text
     ses.close()
+
+
+def test_disconnect_works_even_if_shutdown_wakes_nobody(bridge, monkeypatch):
+    bbs, _audio, ses, run_until = bridge                 # as on Windows
+    ses.telnet.connect("127.0.0.1", bbs.port)
+    assert run_until(lambda: ses.terminal.current_text() == "Command: ")
+    monkeypatch.setattr(socket.socket, "shutdown", lambda *a: None)
+    ses.telnet.disconnect()
+    assert run_until(lambda: not ses.telnet.busy, 3) and not ses.telnet.connected

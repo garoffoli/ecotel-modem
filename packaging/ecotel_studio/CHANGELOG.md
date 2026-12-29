@@ -3,6 +3,7 @@
 ## 1.1.0
 
 * SIP telephone: register, place, answer, reject and end calls; hold; UDP or TCP; G.711.
+* Fixed: on Windows, disconnecting from a BBS could hang.
 * A call can be connected to the program's modem or to an ECOTEL in the coupler.
 
 ## 1.0.0

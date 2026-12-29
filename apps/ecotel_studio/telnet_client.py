@@ -1,6 +1,7 @@
 """Telnet: protocol state machine (testable without sockets) and TCP connection."""
 from __future__ import annotations
 
+import select
 import socket
 import threading
 
@@ -189,7 +190,10 @@ class TelnetClient:
             with self._lock:
                 self._sock = sock
             self._event("connected", f"{host}:{port}")
-            while True:
+            while not cancel.is_set():
+                # Windows does not wake a blocked recv() when we disconnect.
+                if not select.select([sock], [], [], 0.2)[0]:
+                    continue
                 data = sock.recv(4096)
                 if not data:
                     break
