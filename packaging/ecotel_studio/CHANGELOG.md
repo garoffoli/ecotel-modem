@@ -1,0 +1,13 @@
+# Changelog - ECOTEL Modem Studio
+
+## 1.0.0
+
+Rewritten after an audit of 0.6.2; interface now in English.
+
+* New streaming receiver: no duplicated characters, no characters from noise.
+* Phase-continuous transmitter without timing drift; queue, pause, resume, cancel.
+* The input stream stays open and is muted during transmission; lost devices are reopened.
+* Diagnostics, WAV recording, offline decoding, automatic analysis, self-test.
+* Persistent 40-column terminal with ANSI parser; spacing is preserved.
+* Telnet with correct negotiation (echo, SGA, NAWS, terminal type, binary).
+* Files: encoding detection, SAUCE removal, two formatting modes, preview, progress.

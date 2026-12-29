@@ -1,0 +1,46 @@
+name: Windows tests and packages
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -r requirements.txt pytest pyinstaller
+      - run: python -m pytest -q --durations=5 tests
+      - run: python tools/build_release.py
+      - name: Build stand-alone programs
+        shell: bash
+        run: |
+          for a in "run_studio EcotelModemStudio ecotel_studio" "run_elizatty ELIZATTY elizatty"; do
+            set -- $a
+            extra=""
+            if [ "$3" = elizatty ]; then extra="--add-data apps/elizatty/doctor_1966.txt;elizatty"; fi
+            python -m PyInstaller --noconfirm --clean --windowed --name "$2" --paths . --paths apps $extra "apps/$1.py"
+            mkdir -p "$2-exe" && cp -r "dist/$2" "$2-exe/" && cp "packaging/$3/README.md" "packaging/$3/CHANGELOG.md" "$2-exe/"
+          done
+      - name: Check that the programs start and stay open
+        shell: pwsh
+        run: |
+          foreach ($n in "EcotelModemStudio","ELIZATTY") {
+            $p = Start-Process "$n-exe/$n/$n.exe" -PassThru
+            Start-Sleep 12
+            $p.Refresh()
+            if ($p.HasExited) { throw "$n exited with $($p.ExitCode)" }
+            if ($p.MainWindowTitle -notmatch "ECOTEL|ELIZATTY" ) { throw "$n shows '$($p.MainWindowTitle)'" }
+            "$n : $($p.MainWindowTitle)"
+            $p.Kill()
+          }
+      - uses: actions/upload-artifact@v4
+        with: {name: EcotelModemStudio-exe, path: EcotelModemStudio-exe}
+      - uses: actions/upload-artifact@v4
+        with: {name: ELIZATTY-exe, path: ELIZATTY-exe}
+      - uses: actions/upload-artifact@v4
+        with: {name: source-zips, path: dist/*.zip}
