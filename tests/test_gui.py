@@ -37,13 +37,14 @@ def window(tmp_path, monkeypatch):
             time.sleep(0.01)
         return False
 
+    make.apps = apps
     yield make, until
     for a in apps:
         a.close()
 
 
 def idle(app):
-    return lambda: not app.link.tx.transmitting and not app.link.tx.pending_chars
+    return lambda: not (app.link.tx.transmitting or app.link.tx.pending_chars or app.link.rx.muted)
 
 
 def test_elizatty(window):
@@ -79,7 +80,7 @@ def test_studio(window, tmp_path):
     assert "Hello ECOTEL" in app.log.get("1.0", "end")
 
     f = tmp_path / "story.txt"
-    f.write_text("Once upon a time there was a text telephone with two rows.\n\nThe end", "utf-8")
+    f.write_bytes(b"Once upon a time there was a text telephone with two rows.\n\nThe end")
     app.load_file(str(f))
     assert app._pages[0][0].rstrip() == "Once upon a time there was a text"
     app._turn_page(1)
@@ -126,3 +127,47 @@ def test_both_work_without_any_audio_support(window):
     app.entry.insert(0, "X")
     app._send_line()
     assert until(lambda: "no sound here" in app.status.cget("text") and not app.link.tx.pending_chars)
+
+
+def test_studio_makes_a_telephone_call(window, tmp_path):
+    from ecotel_studio.app import App
+    from test_sip import Desk, free_port
+
+    other = Desk(local_port=free_port())
+    other.phone.auto_answer = True
+    make, until = window
+    app, _audio = make(App)
+    app._adopt(other.link.config)
+    try:
+        app.sip["password"].set("geheim")
+        app.sip["local_port"].set("x")
+        app._toggle_phone()
+        assert not app.phone.client.running               # explained in the status line
+        app.sip["local_port"].set(str(free_port()))
+        app._toggle_phone()
+        app.number.set(other.uri)
+        app._call_or_answer()
+
+        def both(test):
+            def check():
+                other.pump()
+                return test()
+            return check
+
+        assert until(both(lambda: app.link.rx.running and other.link.rx.running))
+        app.link.tx.send("HI GA")
+        assert until(both(lambda: other.log.text == "HI GA"))
+        assert app.hang_button["text"] == "Hang up" and "0:0" in app.call_label["text"]
+        app.phone.client.hang_up()
+        assert until(both(lambda: app.phone.call is None and other.state == "idle"))
+        other.client.dial(f"sip:x@127.0.0.1:{app.phone.client.local_port}")
+        assert until(both(lambda: app.call_button["text"] == "Answer"))
+        app._call_or_answer()
+        assert until(both(lambda: app.link.rx.running))
+        assert "INVITE" in (log := app.sip_log.get("1.0", "end")) and "geheim" not in log
+    finally:
+        other.close()
+    make.apps.remove(app)
+    app.close()
+    saved = [f.read_text("utf-8") for f in tmp_path.rglob("*.json")]
+    assert saved and "sip_auto" in saved[0] and "geheim" not in "".join(saved)

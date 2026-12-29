@@ -35,9 +35,9 @@ def build():
         path = out / f"{base}.zip"
         with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
             for folder, where in ((ROOT / "ttylib", "ttylib"), (ROOT / "apps" / package, package)):
-                for f in sorted(folder.iterdir()):
+                for f in sorted(folder.rglob("*")):
                     if f.suffix in (".py", ".txt"):
-                        z.write(f, f"{base}/{where}/{f.name}")
+                        z.write(f, f"{base}/{where}/{f.relative_to(folder).as_posix()}")
             z.write(ROOT / "apps" / run, f"{base}/{run}")
             z.write(ROOT / "requirements.txt", f"{base}/requirements.txt")
             z.write(ROOT / "docs" / "MODEM.md", f"{base}/docs/MODEM.md")

@@ -16,12 +16,19 @@ from ttylib.tx_engine import CANCELLED, DONE, FAILED
 
 from . import __version__
 from .ecotel_feed import LINE_ENDINGS
+from .phone import COUPLER, MODEM
+from .secret import seal, unseal
 from .session import Session
+from .sip.client import CONNECTED, INCOMING, Account
+from .sip.message import SipError
 from .text_prep import ENCODINGS, PrepOptions, decode_bytes, prepare, preview_pages
 
 DEFAULTS = {"modem": ModemConfig().to_dict(), "input": "Default", "output": "Default", "host": "", "port": "23",
             "hosts": [], "host_rows": 24, "encoding": "cp437", "line_ending": "pad", "skip_blank": True,
-            "line_mode": False, "mute": True, "bad_char": "?"}
+            "line_mode": False, "mute": True, "bad_char": "?",
+            "sip": {}, "sip_password": "", "sip_auto": False, "sip_route": MODEM, "sip_online": False}
+ROUTES = {"This program's modem (text telephone at the other end)": MODEM,
+          "The ECOTEL in the coupler (through the sound card)": COUPLER}
 KEYS = {"Return": "\r", "KP_Enter": "\r", "BackSpace": "\b", "Tab": "\t", "Escape": "\x1b", "Up": "\x1b[A",
         "Down": "\x1b[B", "Right": "\x1b[C", "Left": "\x1b[D", "Home": "\x1b[H", "End": "\x1b[K", "Delete": "\x7f"}
 
@@ -51,6 +58,9 @@ class App:
         self.session.line_mode = s["line_mode"]
         self.session.bad_char = s["bad_char"]
         self.link.mute_rx_during_tx = s["mute"]
+        self.phone = self.session.phone
+        self.phone.auto_answer = s["sip_auto"]
+        self.phone.route = s["sip_route"] if s["sip_route"] in ROUTES.values() else MODEM
         self._file_job = None
         self._prepared = ""
         self._pages, self._page = [[" " * 40] * 2], 0
@@ -59,6 +69,8 @@ class App:
         self.pump.on_error = self._status
         root.protocol("WM_DELETE_WINDOW", self.close)
         self._status(problem or s.problem or "Ready.")
+        if s["sip_online"] and (self.sip["password"].get() or not self.sip["server"].get()):
+            self._toggle_phone()
 
     # -- layout -------------------------------------------------------------------
 
@@ -72,6 +84,8 @@ class App:
         self.rx_lamp.pack(side="right")
         self.bbs_lamp = Lamp(head, "BBS offline")
         self.bbs_lamp.pack(side="right")
+        self.sip_lamp = Lamp(head, "Phone off")
+        self.sip_lamp.pack(side="right")
 
         glass = tk.Frame(root, bg="#3c443d", padx=2, pady=2)
         glass.pack(padx=12, pady=4)
@@ -95,7 +109,7 @@ class App:
         self.status.pack(side="bottom", anchor="w", padx=12, pady=6)
         self.tabs = tabs = ttk.Notebook(root)
         tabs.pack(fill="both", expand=True, padx=12)
-        for title, build in (("Terminal", self._terminal_tab), ("Telnet / BBS", self._bbs_tab),
+        for title, build in (("Terminal", self._terminal_tab), ("Telnet / BBS", self._bbs_tab), ("SIP phone", self._sip_tab),
                              ("File transmission", self._file_tab)):
             f = ttk.Frame(tabs, padding=8)
             tabs.add(f, text=title)
@@ -148,6 +162,57 @@ class App:
         self.screen.pack(anchor="w", fill="y", expand=True)
         self.screen.bind("<Key>", self._key)
         ttk.Label(f, text="Click the screen and type: keys go straight to the BBS.", style="Dim.TLabel").pack(anchor="w")
+
+    def _sip_tab(self, f):
+        s = self.settings
+        saved = s["sip"]
+        self.sip = {}
+        ttk.Label(f, text="Account (leave the server empty for direct calls to an IP address)",
+                  style="Dim.TLabel").pack(anchor="w")
+        line = row(f)
+        for name, label, width in (("server", "Server[:port]", 24), ("user", "User name / number", 18),
+                                   ("password", "Password", 18), ("auth_user", "Login name (if different)", 18)):
+            self.sip[name] = tk.StringVar(value=unseal(s["sip_password"]) if name == "password"
+                                          else str(saved.get(name, "")))
+            labelled(line, label, lambda p, v=self.sip[name], n=width, hide="*" if name == "password" else "":
+                     ttk.Entry(p, textvariable=v, width=n, show=hide))
+        line = row(f)
+        for name, label, width in (("display_name", "Display name", 18), ("proxy", "Outbound proxy (optional)", 24),
+                                   ("local_port", "Local port (0 = auto)", 8)):
+            self.sip[name] = tk.StringVar(value=str(saved.get(name, "0" if name == "local_port" else "")))
+            labelled(line, label, lambda p, v=self.sip[name], n=width: ttk.Entry(p, textvariable=v, width=n))
+        self.sip["transport"] = tk.StringVar(value=saved.get("transport", "UDP"))
+        labelled(line, "Transport", lambda p: ttk.Combobox(p, textvariable=self.sip["transport"], width=5,
+                                                          values=("UDP", "TCP"), state="readonly"))
+        self.sip_button = ttk.Button(line, text="Connect phone", style="Go.TButton", command=self._toggle_phone)
+        self.sip_button.pack(side="left", pady=(16, 0))
+        self.sip_reg = ttk.Label(f, text="", style="Dim.TLabel")
+        self.sip_reg.pack(anchor="w")
+
+        line = row(f, pady=(12, 3))
+        self.number = tk.StringVar()
+        e = labelled(line, "Number or sip:address", lambda p: ttk.Entry(p, textvariable=self.number, width=34,
+                                                                        font=("Consolas", 13)))
+        e.bind("<Return>", lambda _e: self._call_or_answer())
+        self.call_button = ttk.Button(line, text="Call", style="Go.TButton", command=self._call_or_answer)
+        self.call_button.pack(side="left", pady=(16, 0))
+        self.hang_button = ttk.Button(line, text="Hang up", style="Stop.TButton", command=self.phone.client.hang_up)
+        self.hang_button.pack(side="left", padx=6, pady=(16, 0))
+        self.call_label = ttk.Label(f, text="", font=("Consolas", 13), foreground=GLOW)
+        self.call_label.pack(anchor="w", pady=4)
+        line = row(f)
+        names = {v: k for k, v in ROUTES.items()}
+        self.route = tk.StringVar(value=names[self.phone.route])
+        c = labelled(line, "Connect calls to", lambda p: ttk.Combobox(p, textvariable=self.route, width=52,
+                                                                      values=list(ROUTES), state="readonly"))
+        c.bind("<<ComboboxSelected>>", lambda _e: self.phone.set_route(ROUTES[self.route.get()]))
+        self.auto = tk.BooleanVar(value=self.phone.auto_answer)
+        ttk.Checkbutton(line, text="Answer automatically", variable=self.auto,
+                        command=lambda: setattr(self.phone, "auto_answer", self.auto.get())).pack(side="left", pady=(16, 0))
+        self.sip_log = text_box(f, height=5, font=("Consolas", 9))
+        self.sip_log.pack(fill="both", expand=True, pady=(6, 0))
+        read_only(self.sip_log)
+        self._rang = 0.0
 
     def _file_tab(self, f):
         line = row(f)
@@ -277,6 +342,55 @@ class App:
         except (ValueError, RuntimeError) as exc:
             self._status(str(exc))
 
+    def _toggle_phone(self):
+        client = self.phone.client
+        if client.running:
+            client.stop()
+            self.phone.registration = "Off"
+            return
+        try:
+            values = {k: v.get() for k, v in self.sip.items()}
+            values["local_port"] = int(values["local_port"] or 0)
+            client.start(Account(**values))
+            self.phone.registration = "Registering..." if values["server"].strip() else \
+                f"Direct calls: reachable at sip:{client.local_ip}:{client.local_port}"
+        except (SipError, ValueError, OverflowError) as exc:
+            self._status(f"SIP: {exc}")
+
+    def _call_or_answer(self):
+        try:
+            call = self.phone.call
+            if call and call.state == INCOMING:
+                self.phone.client.answer()
+            elif not call:
+                self.phone.client.dial(self.number.get())
+        except (SipError, AudioError) as exc:
+            self._status(f"SIP: {exc}")
+
+    def _show_phone(self):
+        phone, client, call = self.phone, self.phone.client, self.phone.call
+        state = call.state if call else ""
+        self.sip_button.configure(text="Disconnect phone" if client.running else "Connect phone",
+                                  style="Stop.TButton" if client.running else "Go.TButton")
+        self.sip_reg.configure(text=phone.registration)
+        self.call_button.configure(text="Answer" if state == INCOMING else "Call",
+                                   state="normal" if client.running and state in ("", INCOMING) else "disabled")
+        self.hang_button.configure(text="Reject" if state == INCOMING else "Hang up",
+                                   state="normal" if call else "disabled")
+        text = phone.status if client.running else ""
+        if state == CONNECTED:
+            t, d = int(time.monotonic() - call.started), call.rtp.depacketizer
+            text += f"   {t // 60}:{t % 60:02d}   packets lost {d.lost}/{d.received + d.lost}"
+        self.call_label.configure(text=text)
+        if state == INCOMING and time.monotonic() - self._rang > 3:
+            self._rang = time.monotonic()
+            self.root.bell()
+        self.sip_lamp.set(GLOW if state == CONNECTED else AMBER if call else
+                          "#3f7d4e" if client.registered or (client.running and not client.account.server) else OFF,
+                          {"": "Phone ready" if client.registered or (client.running and not client.account.server)
+                           else "Phone not registered" if client.running else "Phone off",
+                           CONNECTED: "In call", INCOMING: "INCOMING CALL"}.get(state, "Calling"))
+
     def _bbs_options(self):
         self.session.bbs_to_ecotel = self.fwd.get()
         self.session.ecotel_to_bbs = self.back.get()
@@ -403,6 +517,10 @@ class App:
             self.settings["hosts"] = self.host_box["values"] = hosts[:15]
         elif kind == "telnet-closed":
             self._status(payload)
+        elif kind == "sip-log":
+            append(self.sip_log, payload.rstrip() + "\n", limit_lines=2000)
+        elif kind == "sip-call":
+            self._status(payload[2])
         elif kind in ("error", "warning", "status"):
             self._status(payload)
             self.diag.note(payload)
@@ -411,6 +529,7 @@ class App:
         self.session.tick()
         self._draw()
         lamps(self.link, self.rx_lamp, self.tx_lamp)
+        self._show_phone()
         t = self.session.telnet
         self.bbs_lamp.set(GLOW if t.connected else AMBER if t.busy else OFF,
                           "BBS online" if t.connected else "BBS connecting" if t.busy else "BBS offline")
@@ -465,6 +584,9 @@ class App:
                       host=self.host.get(), port=self.port.get(), host_rows=ses.terminal.rows, encoding=ses.encoding,
                       line_ending=ses.feed.line_ending, skip_blank=ses.feed.skip_blank, line_mode=ses.line_mode,
                       mute=self.link.mute_rx_during_tx, bad_char=ses.bad_char)
+        s.data.update(sip={k: v.get() for k, v in self.sip.items() if k != "password"},
+                      sip_password=seal(self.sip["password"].get()), sip_auto=self.phone.auto_answer,
+                      sip_route=self.phone.route, sip_online=self.phone.client.running)
         s.save()
         self.pump.stop()
         ses.close()

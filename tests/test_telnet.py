@@ -62,6 +62,13 @@ class Bbs:
         self.got = queue.Queue()
         threading.Thread(target=self.run, daemon=True).start()
 
+    @staticmethod
+    def receive(c):
+        try:
+            return c.recv(100)
+        except OSError:  # Windows, after the test has shut the socket down
+            return b""
+
     def run(self):
         c, _ = self.srv.accept()
         self.c = c
@@ -69,7 +76,7 @@ class Bbs:
         c.sendall(bytes([IAC, WILL, ECHO, IAC, WILL, SGA, IAC, DO, NAWS]))
         for i in range(0, len(BBS), 7):  # deliberately fragmented
             c.sendall(BBS[i:i + 7].encode())
-        while data := c.recv(100):
+        while data := self.receive(c):
             text = p.receive(data)
             if text:
                 self.got.put(text)
@@ -101,6 +108,11 @@ def bridge():
     bbs.srv.close()
 
 
+def silent(link):
+    """Everything is sent and the receiver listens again."""
+    return not (link.tx.pending_chars or link.tx.transmitting or link.rx.muted)
+
+
 def heard(audio, config):
     """What a real display would show: decode everything that was played."""
     import numpy as np
@@ -115,8 +127,7 @@ def test_bbs_to_ecotel_and_back(bridge):
     bbs, audio, ses, run_until = bridge
     ses.link.rx.start()
     ses.telnet.connect("127.0.0.1", bbs.port)
-    assert run_until(lambda: ses.feed.shown == "Command: " and not ses.link.tx.transmitting
-                     and not ses.link.tx.pending_chars)
+    assert run_until(lambda: ses.feed.shown == "Command: " and silent(ses.link))
     text = heard(audio, ses.link.config)
     assert text[40:80] == "|   RETRO BBS     Node 1   300 baud    |" and text.endswith("Command: ")
     assert len(text) == 5 * 40 + 9
@@ -127,8 +138,7 @@ def test_bbs_to_ecotel_and_back(bridge):
     while not bbs.got.empty():
         sent += bbs.got.get()
     assert sent == b"m\r\n"
-    assert run_until(lambda: ses.feed.shown == "Command: " and not ses.link.tx.transmitting
-                     and not ses.link.tx.pending_chars)
+    assert run_until(lambda: ses.feed.shown == "Command: " and silent(ses.link))
     after = heard(audio, ses.link.config)[len(text):]
     assert after.split() == ["You", "chose", "it.", "Command:"]  # the "m" is not sent back
 
@@ -138,7 +148,7 @@ def test_line_mode_with_ga(bridge):
     ses.line_mode, ses.turns.confirm_seconds = True, 0.2
     ses.link.rx.start()
     ses.telnet.connect("127.0.0.1", bbs.port)
-    assert run_until(lambda: ses.feed.shown == "Command: " and not ses.link.tx.transmitting)
+    assert run_until(lambda: ses.feed.shown == "Command: " and silent(ses.link))
     audio.feed(line("files ga", ses.link.config, audio.rate).astype("f4"))
     assert run_until(lambda: not bbs.got.empty())
     assert bbs.got.get() == b"files\r\n"

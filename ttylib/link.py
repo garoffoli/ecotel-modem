@@ -45,6 +45,15 @@ class ModemLink:
             if was_running:
                 self.rx.start()
 
+    def use_backend(self, backend) -> None:
+        """Move modem and receiver to another audio path (sound card or call)."""
+        was_running = self.rx.running
+        self.tx.cancel()
+        self.rx.stop()
+        self.backend = self.rx.backend = self.tx.backend = backend
+        if was_running:
+            self.rx.start()
+
     def close(self) -> None:
         self.tx.close()
         self.rx.stop()

@@ -10,6 +10,7 @@ from ttylib.tdd import TurnDetector
 
 from .ecotel_feed import EcotelFeed
 from .telnet_client import TelnetClient
+from .phone import Phone
 from .terminal import VirtualTerminal
 from .text_prep import to_ascii
 
@@ -31,6 +32,7 @@ class Session:
         self.feed = EcotelFeed(self.terminal, self._to_ecotel)
         self.terminal.on_reply = lambda s: self.telnet.send(s.encode("ascii"))
         self.on_error = lambda text: None
+        self.phone = Phone(self.link, backend, post, lambda text: self.on_error(text))
         self.turns = TurnDetector()
         self.bbs_to_ecotel = True
         self.ecotel_to_bbs = True
@@ -67,6 +69,8 @@ class Session:
             self.feed.enabled = self.bbs_to_ecotel
             self.write_screen(self._decoder.decode(payload))
             self._last_host_data = time.monotonic()
+        elif kind.startswith("sip-"):
+            self.phone.handle(kind, payload)
         elif kind == "rx-chars":
             text = to_text(payload, self.bad_char)
             self._from_ecotel(text)
@@ -78,6 +82,7 @@ class Session:
 
     def tick(self) -> None:
         """Call a few times per second."""
+        self.phone.tick()
         if self._last_host_data and time.monotonic() - self._last_host_data > self.IDLE_FLUSH:
             self._last_host_data = None
             self.feed.flush_partial()
@@ -138,4 +143,5 @@ class Session:
 
     def close(self) -> None:
         self.telnet.disconnect()
+        self.phone.close()
         self.link.close()
