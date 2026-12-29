@@ -25,15 +25,43 @@ Software modem and 40-column terminal for the ECOTEL DTS text telephone.
 * **Terminal** - log and text entry. The display on top is always visible.
 * **Telnet / BBS** - click the screen to type to the BBS. ECOTEL keys go to the
   BBS as typed; in *line mode* they are collected until CR or GA.
+* **SIP phone** - telephone calls over the Internet, see below.
 * **File transmission** - *Text document* wraps for 40 columns; *Terminal
   (exact)* changes nothing except characters that do not exist in ASCII.
   *Interpret ANSI* draws .ANS files first and sends the result.
 * **Diagnostics** - meters, counters, WAV recording, decoding and analysis.
 
+## Calls over SIP / VoIP
+
+1. *SIP phone*: enter server, user name and password from your provider or PBX
+   and press **Connect phone**. With an empty server you can call another
+   computer directly (`sip:192.168.1.20`).
+2. Choose what calls are connected to:
+   * **This program's modem** - a text telephone is at the *other* end. You type
+     and read here; a connected BBS also talks to the caller.
+   * **The ECOTEL in the coupler** - *your* ECOTEL talks to the other end through
+     microphone and speaker. The program only passes the sound on.
+3. Enter a number and press **Call**, or **Answer** when the lamp says INCOMING
+   CALL. *Answer automatically* picks up after two seconds.
+
+The audio must arrive unchanged. In the provider or PBX settings switch off
+echo cancellation, silence suppression/VAD and jitter-buffer "adaptation" if
+offered, and allow the codec G.711 (A-law or mu-law). Lost packets damage
+characters; the counter is shown during the call. Prefer cable to Wi-Fi and
+110 to 300 baud.
+
+The password is stored only on Windows, encrypted for your Windows user.
+
+Not implemented: TLS/SRTP encryption, STUN/ICE, DNS SRV (enter the exact
+server), IPv6, touch tones, several calls at once, codecs other than G.711.
+
 ## Limitations
 
 * Tested automatically and with simulated audio, **not with a real ECOTEL**.
 * Telnet was tested against a test server, not against public BBS systems.
+* SIP was tested between two copies of the program and with the PBX Asterisk 20
+  on one computer. **No commercial provider, no real Internet path and no router
+  (NAT) was tested.**
 * How the ECOTEL treats CR and LF is unknown. The default pads rows with spaces
   to 40 columns, as v0.6.2 did. Try the other choices in *Settings*.
 * The ECOTEL is not sent cursor commands. If a BBS changes a row, the whole row is sent again.

@@ -303,6 +303,31 @@ def test_lost_signalling_packets_are_repeated(desks):
     assert until(lambda: b.state == IDLE, a, b)
 
 
+def test_hold_and_resume(desks):
+    a, b = pair(desks)
+    b.phone.auto_answer = True
+    a.client.dial(b.uri)
+    assert until(lambda: a.state == b.state == CONNECTED and b.link.rx.running, a, b)
+
+    def re_invite(direction):                            # what a PBX sends for the hold key
+        c, call = a.client, a.client.call
+        call.cseq += 1
+        call.sdp_version += 1
+        msg = c._request("INVITE", call.target, call.local, call.remote, call.call_id, call.cseq,
+                         body=c._sdp(call, direction=direction))
+        c._transmit(msg.encode(), call.peer)
+        time.sleep(0.2)
+        ack = c._request("ACK", call.target, call.local, call.remote, call.call_id, call.cseq)
+        c._transmit(ack.encode(), call.peer)
+
+    re_invite("sendonly")
+    assert until(lambda: b.phone.status == "On hold" and not b.client.call.rtp.sending, a, b)
+    re_invite("sendrecv")
+    assert until(lambda: b.phone.status.startswith("Connected") and b.client.call.rtp.sending, a, b)
+    a.link.tx.send("BACK GA")
+    assert until(lambda: b.log.text == "BACK GA", a, b)
+
+
 def test_ecotel_in_the_coupler_reaches_the_other_end(desks):
     a, b = pair(desks)
     a.phone.route, b.phone.auto_answer = COUPLER, True

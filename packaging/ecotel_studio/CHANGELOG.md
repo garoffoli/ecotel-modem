@@ -1,5 +1,10 @@
 # Changelog - ECOTEL Modem Studio
 
+## 1.1.0
+
+* SIP telephone: register, place, answer, reject and end calls; hold; UDP or TCP; G.711.
+* A call can be connected to the program's modem or to an ECOTEL in the coupler.
+
 ## 1.0.0
 
 Rewritten after an audit of 0.6.2; interface now in English.

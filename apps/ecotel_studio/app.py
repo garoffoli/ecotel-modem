@@ -518,7 +518,7 @@ class App:
         elif kind == "telnet-closed":
             self._status(payload)
         elif kind == "sip-log":
-            append(self.sip_log, payload.rstrip() + "\n", limit_lines=2000)
+            append(self.sip_log, payload.replace("\r", "").rstrip() + "\n", limit_lines=2000)
         elif kind == "sip-call":
             self._status(payload[2])
         elif kind in ("error", "warning", "status"):

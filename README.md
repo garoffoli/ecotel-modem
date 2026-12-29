@@ -2,7 +2,7 @@
 
 Two independent Windows programs for the ECOTEL DTS text telephone and its acoustic coupler:
 
-* **ECOTEL Modem Studio** - FSK modem, 40-column terminal, telnet/BBS client, file transmission.
+* **ECOTEL Modem Studio** - FSK modem, 40-column terminal, telnet/BBS client, SIP telephone, file transmission.
   [Manual](packaging/ecotel_studio/README.md)
 * **ELIZATTY** - the 1966 ELIZA/DOCTOR on the telephone. [Manual](packaging/elizatty/README.md)
 
